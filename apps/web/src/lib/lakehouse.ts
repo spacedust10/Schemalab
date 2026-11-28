@@ -24,7 +24,7 @@ export const columnList = {
   show: (columns: string[] = []): string => columns.join(","),
   clean: (columns: string[] = []): string[] => columns.map((s) => s.trim()).filter(Boolean),
 };
-export type Overview = { tables: LakeTable[]; snapshots: Snapshot[]; runs: Run[]; models: Model[]; available: boolean };
+export type Overview = { tables: LakeTable[]; snapshots: Snapshot[]; runs: Run[]; models: Model[]; lineage: Lineage; available: boolean };
 export type Preview = { columns: string[]; rows: unknown[][]; total: number };
 
 const TABLE = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -124,4 +124,76 @@ export function previewFromQuery(search: URLSearchParams): Open | null {
   if (!(LAYERS as readonly string[]).includes(layer) || !TABLE.test(name)) return null;
   const asOf = search.get("as_of") ?? "";
   return { layer: layer as Layer, name, version: /^\d{1,12}$/.test(asOf) ? asOf : "" };
+}
+
+export type LineageEdge = { from: string; to: string }; // "bronze.orders" → "silver.paid"
+export type ColumnSource = { table: string; column: string };
+// Per model: each column's sources ([] = computed from no column, null = unknown), or null when
+// the model could not be traced at all; `untraced` says why, `loop` names models reading each other.
+export type Lineage = {
+  edges: LineageEdge[];
+  columns: Record<string, Record<string, ColumnSource[] | null> | null>;
+  untraced: Record<string, string>;
+  loop: string | null;
+};
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The one sentence the lineage section opens with. */
+export function lineageSummary(l: Lineage): string {
+  const models = Object.keys(l.columns).length;
+  const tables = new Set(l.edges.map((e) => e.from)).size;
+  const reads = `${plural(models, "model reads", "models read")} ${plural(tables, "table", "tables")}`;
+  const failed = Object.keys(l.untraced).length;
+  return failed ? `${reads}; ${plural(failed, "model", "models")} could not be traced.` : `${reads}.`;
+}
+
+const CHAR_W = 7.5; // average width of a label character at the diagram's font size
+const BOX_PAD = 24; // room either side of a label inside its box
+const ARROW = 6; // the arrowhead's length, left clear before the target box
+const LANE = 10; // spacing between arrows routed over the top
+
+/**
+ * Tables as boxes in columns, left to right: tables no model builds (bronze, or silver from an
+ * earlier run) first, then each model one column right of the deepest table it reads. Names are
+ * sorted top to bottom in each column. An arrow to the next column runs straight box edge to
+ * box edge; one that skips a column climbs into its own lane above every box, crosses, and
+ * drops in the gap before its target, so it never passes behind an unrelated box.
+ */
+export function lineageLayout(edges: LineageEdge[]) {
+  const ids = [...new Set(edges.flatMap((e) => [e.from, e.to]))];
+  const col = new Map(ids.map((id) => [id, 0]));
+  // Saved models may still read each other in a loop (the page shows that instead), so stop.
+  for (let pass = 0; pass < ids.length; pass++) {
+    for (const e of edges) col.set(e.to, Math.max(col.get(e.to)!, col.get(e.from)! + 1));
+  }
+  const skips = edges.filter((e) => col.get(e.to)! - col.get(e.from)! > 1);
+  const w = Math.max(120, Math.max(...ids.map((id) => id.length)) * CHAR_W + BOX_PAD);
+  const h = 32;
+  const gapX = 64;
+  const gapY = 14;
+  const pad = 8;
+  const top = pad + skips.length * LANE + (skips.length ? LANE : 0);
+  const row = new Map<number, number>();
+  const nodes = [...ids].sort().map((id) => {
+    const c = col.get(id)!;
+    const r = row.get(c) ?? 0;
+    row.set(c, r + 1);
+    return { id, x: pad + c * (w + gapX), y: top + r * (h + gapY) };
+  });
+  const at = (id: string) => nodes.find((n) => n.id === id)!;
+  const placed = edges.map((e) => {
+    const a = at(e.from);
+    const b = at(e.to);
+    const [x1, y1, x2, y2] = [a.x + w, a.y + h / 2, b.x - ARROW, b.y + h / 2];
+    const lane = skips.indexOf(e);
+    const points: [number, number][] =
+      lane < 0
+        ? [[x1, y1], [x2, y2]]
+        : [[x1, y1], [x1 + gapX / 2, y1], [x1 + gapX / 2, pad + lane * LANE], [x2 - gapX / 2, pad + lane * LANE], [x2 - gapX / 2, y2], [x2, y2]];
+    return { ...e, points };
+  });
+  const width = Math.max(...nodes.map((n) => n.x)) + w + pad;
+  const height = Math.max(...nodes.map((n) => n.y)) + h + pad;
+  return { nodes, edges: placed, w, h, width, height };
 }
