@@ -7,7 +7,7 @@ Students, professors and TAs use it to see what a database course usually only d
 [![CI](https://github.com/spacedust10/Schemalab/actions/workflows/ci.yml/badge.svg)](https://github.com/spacedust10/Schemalab/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
-> **Status: early development (v0.1 in progress).** The analyst works end to end in the browser: accounts, the plan, SQL, critic and retry loop with every step shown live, the SQL safety layer, history and correction notes. The lab modules are being built; see [Roadmap](#roadmap).
+> **Status: v0.3 released; v1.0 next.** The analyst works end to end in the browser with every step shown live, behind the SQL safety layer and a join guard. The database lab (v0.2) and the data platform (v0.3: transaction patterns, pipelines, assignments and teaching tools, a lakehouse with ordered models, quality gates and lineage) are in place; see [Roadmap](#roadmap).
 
 ## What it will do
 
