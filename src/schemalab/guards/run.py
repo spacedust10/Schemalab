@@ -12,6 +12,7 @@ from schemalab.guards.engine import open_readonly
 from schemalab.guards.joins import UnplacedColumnError
 from schemalab.guards.joins import check_joins as joins_allowed
 from schemalab.guards.sql import check_sql
+from schemalab.tracing import attributes, span
 
 
 class QueryTimeoutError(TimeoutError):
@@ -37,6 +38,34 @@ def run_query(
     check_joins: bool = False,
 ) -> QueryResult:
     """`check_joins`: also refuse joins the database does not declare (the analyst's queries)."""
+    with span("sql.run") as current:
+        try:
+            result = _run_query(db_path, sql, allowed_tables, max_rows, timeout_s, check_joins)
+        except QueryTimeoutError:
+            current.set_attributes(attributes(outcome="timeout"))
+            raise
+        except Exception as e:  # the guard's refusals and DuckDB's errors, by class name only
+            current.set_attributes(attributes(outcome=type(e).__name__))
+            raise
+        current.set_attributes(
+            attributes(
+                outcome="ok",
+                rows=len(result.rows),
+                truncated=result.truncated,
+                joins_checked=result.joins_checked,
+            )
+        )
+        return result
+
+
+def _run_query(
+    db_path: Path,
+    sql: str,
+    allowed_tables: Collection[str] | None,
+    max_rows: int,
+    timeout_s: float,
+    check_joins: bool,
+) -> QueryResult:
     from schemalab.joingraph import join_graph, schema_of  # joingraph reads the registry
 
     with open_readonly(db_path) as con:

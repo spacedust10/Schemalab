@@ -21,6 +21,8 @@ from typing import Any, Literal, TypedDict
 import duckdb
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from opentelemetry import trace
+from opentelemetry.context import Context
 
 from schemalab.agent import prompts
 from schemalab.agent.answer import confidence, summarize, tables_read
@@ -30,6 +32,7 @@ from schemalab.guards.run import QueryResult, QueryTimeoutError, run_query
 from schemalab.guards.sql import UnsafeSQLError
 from schemalab.joingraph import joins_block
 from schemalab.llm import AllModelsFailedError, Completion, Gateway
+from schemalab.tracing import attributes, span, tracer
 
 MAX_ATTEMPTS = 3
 
@@ -75,10 +78,22 @@ def run_agent(
             "uv run python -m schemalab.datasets",
         }
         return
-    graph = _build(
-        db_path, gateway, share_results, prompts.notes_block(list(notes)), critic, categories
-    )
-    yield from graph.stream({"question": question, "attempt": 0}, stream_mode="custom")
+    # The graph runs inside a streamed generator, so each step's span names its parent
+    # explicitly instead of relying on the current context across yields.
+    ask = tracer.start_span("agent.ask", attributes=attributes(service="agent"))
+    try:
+        graph = _build(
+            db_path,
+            gateway,
+            share_results,
+            prompts.notes_block(list(notes)),
+            critic,
+            categories,
+            trace.set_span_in_context(ask),
+        )
+        yield from graph.stream({"question": question, "attempt": 0}, stream_mode="custom")
+    finally:
+        ask.end()
 
 
 def _build(
@@ -88,6 +103,7 @@ def _build(
     notes: str,
     use_critic: bool,
     categories: bool,
+    trace_context: Context,
 ) -> Any:
     models_used: list[str] = []  # the graph is built per question, so this is per run
 
@@ -293,7 +309,7 @@ def _build(
         ("critic", critic),
         ("answer", answer),
     ]:
-        g.add_node(name, fn)
+        g.add_node(name, _traced(name, fn, trace_context))
     g.add_edge(START, "schema")
     g.add_edge("schema", "plan")
     g.add_conditional_edges("plan", after_model("write_sql"))
@@ -302,6 +318,17 @@ def _build(
     g.add_conditional_edges("critic", after_critic)
     g.add_edge("answer", END)
     return g.compile()
+
+
+def _traced(name: str, step: Any, context: Context | None) -> Any:
+    """A graph step that runs inside its own span, a child of the ask's."""
+
+    def run(state: State) -> State:
+        with span(f"agent.{name}", context, node=name, attempt=state.get("attempt", 0)):
+            result: State = step(state)
+            return result
+
+    return run
 
 
 def _and(names: list[str]) -> str:

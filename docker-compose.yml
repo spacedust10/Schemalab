@@ -45,6 +45,8 @@ services:
       SCHEMALAB_INGEST_URL: http://ingest:8100
       SCHEMALAB_INGEST_TOKEN: ${INGEST_TOKEN:?run scripts/lake-env.sh}
       SCHEMALAB_LAKE_DIR: /app/data/lake
+      # Tracing is off unless this is set, e.g. to http://jaeger:4318 with --profile tracing.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ./data/samples:/app/data/samples:ro
@@ -52,7 +54,7 @@ services:
       - bench:/app/data/bench
       - lakeshare:/app/data/lake  # inbox/ to hand files over, publish/ for Ask
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
-    networks: [app, lab, ingest]
+    networks: [app, lab, ingest, tracing]
     depends_on:
       postgres: { condition: service_healthy }
       labdb: { condition: service_healthy }
@@ -106,13 +108,14 @@ services:
       INGEST_INBOX_DIR: /data/lake/inbox
       # requests (the sources) honours these; the lake's own hosts stay direct.
       HTTPS_PROXY: http://proxy:3128
-      NO_PROXY: garage,lakedb
+      NO_PROXY: garage,lakedb,jaeger
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       RUNTIME__DLTHUB_TELEMETRY: "false"
     volumes: ["lakeshare:/data/lake"]
     # lake: storage and catalog (no way out). ingest: only the API calls in.
     # outbound: the proxy, its only way to the internet. Not on app or lab, so no route to
     # their databases.
-    networks: [lake, ingest, outbound]
+    networks: [lake, ingest, outbound, tracing]
     depends_on:
       garage: { condition: service_healthy }
       lakedb: { condition: service_healthy }
@@ -121,6 +124,17 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health')"]
       interval: 5s
       retries: 10
+
+  # Traces (Day 24): opt in with `docker compose --profile tracing up` and
+  # OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 in .env. In-memory storage: traces go
+  # when it stops. Spans carry timings and counts, never questions, SQL or values.
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    profiles: ["tracing"]
+    ports: ["127.0.0.1:16686:16686"]  # the UI
+    # tracing: where the API and ingest send spans (internal). tracing-ui: its own network, only
+    # so the UI port can be published; no other service is on it.
+    networks: [tracing, tracing-ui]
 
   # Ingest's way out: HTTPS CONNECT to the USGS feed and Google Sheets hosts, nothing else.
   proxy:
@@ -150,6 +164,8 @@ networks:
   ingest: { internal: true }
   outbound: { internal: true }
   egress: {}  # only the proxy
+  tracing: { internal: true }  # spans to Jaeger, nothing else
+  tracing-ui: {}  # Jaeger alone, to publish its UI on 127.0.0.1
 
 volumes:
   pgdata:

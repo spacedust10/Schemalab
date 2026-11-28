@@ -89,6 +89,16 @@ uv run python -m schemalab.evals --critic both
 
 Results so far are in [evals/RESULTS.md](evals/RESULTS.md).
 
+### See where the time goes
+
+Tracing is off by default. To turn it on, add `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318` to `.env` and start the stack with the `tracing` profile:
+
+```bash
+docker compose --profile tracing up -d
+```
+
+Jaeger's UI is then at http://localhost:16686. Each question is one trace: the request, each agent step, each model call (model, tokens, latency, fallbacks) and each guarded query (rows, outcome). Spans never carry the question, a prompt, the answer, SQL text or a row value, and a test enforces that. Jaeger keeps traces in memory, so they are gone when it stops.
+
 ## Development
 
 Python 3.12 with [uv](https://docs.astral.sh/uv/); Node 22 for the web app.

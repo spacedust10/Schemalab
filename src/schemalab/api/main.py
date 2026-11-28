@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import Engine
 
-from schemalab import __version__, store
+from schemalab import __version__, store, tracing
 from schemalab.agent.graph import run_agent
 from schemalab.api.algebra import router as algebra_router
 from schemalab.api.assignments import router as assignments_router
@@ -62,6 +62,7 @@ def _sse(
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="Schemalab API", version=__version__)
+    tracing.setup(app, "schemalab-api")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
