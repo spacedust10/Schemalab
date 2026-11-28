@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-11-28)
+
+The data platform: teach, ingest, model, check and trace.
+
 - Lineage: the lakehouse page draws which tables each saved model reads, and lists where each of a model's columns comes from (total ← bronze.orders.amount), traced through other silver models' SQL even before they are built. A model whose SQL does not parse, or that selects * from a table not yet built, says it is not traced.
 - Data quality gates: each lakehouse model can name columns that must never be empty and columns that must be unique. The checks run on the new table inside the run's transaction; if one fails, the run stops, nothing is published, and the error says how many rows or values broke it.
 - Lakehouse models run in the order their tables need: a model runs after every silver model it reads, however they are listed, and models that read each other in a loop are refused with the loop named. All still run in one snapshot.
