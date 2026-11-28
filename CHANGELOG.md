@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.1 (2026-11-28)
+
+A fix: lineage no longer costs minutes of CPU on every lakehouse page load.
+
 - Lineage is bounded: it traces through the silver models a model reads directly (one hop), reports models wider than 100 columns as not traced, and is worked out once per change to the models or tables. Twenty chained wide models took minutes on every lakehouse page load; now at most a few seconds once.
 
 ## 0.3.0 (2026-11-28)
