@@ -4,7 +4,9 @@ The API never touches the lake itself. It hands work to the ingest service (whic
 on DuckDB 1.5) and reads only the DuckDB file ingest publishes for Ask.
 """
 
+import json
 import re
+from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
@@ -18,6 +20,9 @@ from schemalab.guards.sql import UnsafeSQLError, check_sql, visible_ctes
 MAX_MODELS = 20
 MAX_SQL = 5000
 MAX_CHECKS = 20
+# Lineage runs on every overview load: wider models are reported as not traced rather than
+# traced column by column, which costs a sqlglot pass per column.
+MAX_TRACED_COLUMNS = 100
 TABLE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 LAYERS = ("bronze", "silver", "gold")
 
@@ -81,6 +86,16 @@ def _dotted(table: str) -> str:
 Columns = dict[str, list[dict[str, str]] | None]
 
 
+def _needed(own: str, sql: str, silver: dict[str, str]) -> dict[str, str]:
+    """The SQL of the silver models a model reads directly, for sqlglot's `sources`.
+
+    One hop only: each further hop re-expands every model below it, and 20 chained wide
+    models took minutes per overview load. Past one hop a column traces to the silver table.
+    A model reading its own table reads its last build, not its SQL.
+    """
+    return {t: silver[t] for t in _reads(sql) if t in silver and t != own}
+
+
 def _column_sources(
     sql: str, schema: dict[str, dict[str, str]], sources: dict[str, str]
 ) -> tuple[Columns | None, str | None]:
@@ -97,6 +112,8 @@ def _column_sources(
         return None, "its SQL does not parse"
     if not isinstance(tree, exp.Query):
         return None, "its SQL does not parse"  # "SELEC x" parses as an alias, DROP as a drop
+    if len(tree.selects) > MAX_TRACED_COLUMNS:
+        return None, f"it has more than {MAX_TRACED_COLUMNS} columns"
     spelled = {s.alias_or_name.lower(): s.alias_or_name for s in tree.selects}
     known = {t.lower(): {c.lower(): c for c in cols} for t, cols in schema.items()}
 
@@ -116,26 +133,16 @@ def _column_sources(
             found.add((_dotted(table), known.get(table, {}).get(column, column)))
         return [{"table": t, "column": c} for t, c in sorted(found)]
 
-    star = False
-    nodes: Any
     try:
         nodes = sqlglot_lineage(None, sql, schema, sources=sources, dialect="duckdb")
-        star = isinstance(nodes, dict) and "*" in nodes
-    except Exception:
-        # One unplaceable column fails the whole call: trace the columns one by one instead.
-        nodes = {}
-        for name in spelled:
-            try:
-                nodes[name] = sqlglot_lineage(name, sql, schema, sources=sources, dialect="duckdb")
-            except Exception:  # lineage is a view of the models and must never break the page
-                nodes[name] = None
-        star = "*" in spelled
-    if not isinstance(nodes, dict) or star:
+    except Exception:  # lineage is a view of the models and must never break the page
+        # Tracing one column at a time does not help: sqlglot checks the whole query each time.
+        return None, "a column could not be placed in a table it reads"
+    if not isinstance(nodes, dict) or "*" in nodes:
         return None, "it selects * from a table that has not been built"
-    out: Columns = {
-        spelled.get(name) or name: (trace(node) if node is not None else None)
-        for name, node in nodes.items()
-    }
+    if len(nodes) > MAX_TRACED_COLUMNS:  # a * that expanded into a wide table
+        return None, f"it has more than {MAX_TRACED_COLUMNS} columns"
+    out: Columns = {spelled.get(name) or name: trace(node) for name, node in nodes.items()}
     return out, None
 
 
@@ -144,7 +151,15 @@ def lineage(models: list[dict[str, Any]], tables: list[dict[str, Any]]) -> dict[
 
     Built tables give the schema (column names only; types do not change lineage). A model
     reading its own table reads its last build, which is not drawn as an arrow to itself.
+    The overview asks on every load, and while a run is going the page asks every few
+    seconds, so the answer is kept per models and tables. Treat it as read-only.
     """
+    return _lineage(json.dumps([models, tables], sort_keys=True))
+
+
+@lru_cache(maxsize=32)
+def _lineage(key: str) -> dict[str, Any]:
+    models, tables = json.loads(key)
     schema = {
         f"{t['layer']}_{t['name']}": {c["name"]: "UNKNOWN" for c in t.get("columns", [])}
         for t in tables
@@ -156,8 +171,7 @@ def lineage(models: list[dict[str, Any]], tables: list[dict[str, Any]]) -> dict[
         own = f"{m['layer']}_{m['name']}"
         target = f"{m['layer']}.{m['name']}"
         edges += [{"from": _dotted(t), "to": target} for t in sorted(_reads(m["sql"])) if t != own]
-        others = {k: v for k, v in silver.items() if k != own}
-        columns[target], why = _column_sources(m["sql"], schema, others)
+        columns[target], why = _column_sources(m["sql"], schema, _needed(own, m["sql"], silver))
         if why:
             untraced[target] = why
     try:
