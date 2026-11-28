@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ingest import lake as lk
-from ingest import sources
+from ingest import sources, tracing
 from ingest.config import Settings
 
 _FILE = re.compile(r"[A-Za-z0-9_-]{1,64}\.(csv|parquet)")
@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not the API.")
 
     app = FastAPI(title="Schemalab ingest")
+    tracing.setup(app)
     lakes = APIRouter(prefix="/lakes/{name}", dependencies=[Depends(caller)])
 
     def lake_name(name: str) -> str:

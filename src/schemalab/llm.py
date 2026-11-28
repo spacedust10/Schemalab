@@ -14,6 +14,7 @@ import litellm
 import openai
 
 from schemalab.config import Settings
+from schemalab.tracing import attributes, span
 
 # Provider prefix -> env var that must be set to use it. Ollama needs none.
 _KEYS = {"groq": "GROQ_API_KEY", "gemini": "GEMINI_API_KEY"}
@@ -49,6 +50,25 @@ class Gateway:
         self.options = options or {}
 
     def complete(self, messages: list[dict[str, str]], **kwargs: Any) -> Completion:
+        with span("llm.complete") as current:
+            try:
+                reply = self._complete(messages, **kwargs)
+            except AllModelsFailedError:
+                current.set_attributes(attributes(outcome="failed", fallbacks=len(self.models)))
+                raise
+            current.set_attributes(
+                attributes(
+                    outcome="ok",
+                    model=reply.model,
+                    latency_ms=round(reply.latency_ms),
+                    prompt_tokens=reply.prompt_tokens,
+                    completion_tokens=reply.completion_tokens,
+                    fallbacks=len(reply.failed),
+                )
+            )
+            return reply
+
+    def _complete(self, messages: list[dict[str, str]], **kwargs: Any) -> Completion:
         errors: list[str] = []
         failed: list[str] = []
         for model in self.models:

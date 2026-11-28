@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tracing: with the Compose `tracing` profile, every question is one OpenTelemetry trace in Jaeger, from the request through each agent step to each model call (model, tokens, latency, fallbacks) and each guarded query (rows, outcome), plus ingest's requests. Spans never carry the question, a prompt, the answer, SQL text or a row value. Off unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
+
 ## 0.3.1 (2026-11-28)
 
 A fix: lineage no longer costs minutes of CPU on every lakehouse page load.

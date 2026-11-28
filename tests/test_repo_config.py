@@ -109,7 +109,7 @@ def test_lab_database_sits_on_its_own_internal_network() -> None:
     assert services["labdb"]["networks"] == ["lab"]
     assert "lab" not in services["postgres"]["networks"]
     assert "lab" not in services["web"]["networks"]
-    assert set(services["api"]["networks"]) == {"app", "lab", "ingest"}
+    assert set(services["api"]["networks"]) == {"app", "lab", "ingest", "tracing"}
     assert "lab" not in services["ingest"]["networks"]
 
 
@@ -162,7 +162,7 @@ def test_the_lake_is_reachable_only_through_ingest() -> None:
         assert "ports" not in services[name], name
     assert services["garage"]["networks"] == ["lake"]
     assert services["lakedb"]["networks"] == ["lake"]
-    assert set(services["ingest"]["networks"]) == {"lake", "ingest", "outbound"}
+    assert set(services["ingest"]["networks"]) == {"lake", "ingest", "outbound", "tracing"}
     assert "ingest" in services["api"]["networks"]
     assert "lake" not in services["api"]["networks"]
     assert services["api"]["environment"]["SCHEMALAB_INGEST_URL"] == "http://ingest:8100"
@@ -188,7 +188,7 @@ def test_ingest_reaches_the_internet_only_through_the_allow_list_proxy() -> None
     assert "ports" not in services["proxy"]
     env = services["ingest"]["environment"]
     assert env["HTTPS_PROXY"] == "http://proxy:3128"
-    assert set(env["NO_PROXY"].split(",")) == {"garage", "lakedb"}
+    assert set(env["NO_PROXY"].split(",")) == {"garage", "lakedb", "jaeger"}
 
 
 def test_the_proxy_allows_only_the_source_hosts_over_connect_443() -> None:
@@ -213,3 +213,25 @@ def test_ingest_turns_off_dlt_telemetry() -> None:
     # attempts would only fill its log.
     env = load("docker-compose.yml")["services"]["ingest"]["environment"]
     assert env["RUNTIME__DLTHUB_TELEMETRY"] == "false"
+
+
+def test_traces_stay_on_their_own_internal_network_and_jaeger_is_opt_in() -> None:
+    # Spans go API/ingest -> Jaeger over an internal network. Jaeger's UI needs a routable
+    # network to publish its port; it gets one of its own, shared with nothing.
+    compose = load("docker-compose.yml")
+    services, networks = compose["services"], compose["networks"]
+    assert networks["tracing"] == {"internal": True}
+    on_tracing = {n for n, s in services.items() if "tracing" in s.get("networks", [])}
+    assert on_tracing == {"api", "ingest", "jaeger"}
+    jaeger = services["jaeger"]
+    assert jaeger["profiles"] == ["tracing"]
+    assert set(jaeger["networks"]) == {"tracing", "tracing-ui"}
+    assert [n for n, s in services.items() if "tracing-ui" in s.get("networks", [])] == ["jaeger"]
+    assert jaeger["ports"] == ["127.0.0.1:16686:16686"]  # the UI only, never OTLP
+    assert re.fullmatch(
+        r"cr\.jaegertracing\.io/jaegertracing/jaeger:\d+\.\d+\.\d+", jaeger["image"]
+    )
+    for name in ("api", "ingest"):
+        assert services[name]["environment"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == (
+            "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+        )
