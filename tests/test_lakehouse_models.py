@@ -2,7 +2,13 @@
 
 import pytest
 
-from schemalab.lakehouse import LakehouseError, check_models, lineage, order_models
+from schemalab.lakehouse import (
+    MAX_TRACED_COLUMNS,
+    LakehouseError,
+    check_models,
+    lineage,
+    order_models,
+)
 
 BRONZE = [{"layer": "bronze", "name": "orders"}]
 
@@ -178,3 +184,35 @@ def test_models_that_read_each_other_in_a_loop_are_reported_not_drawn() -> None:
     ]
     assert lineage(models, ORDERS)["loop"].startswith("These models read each other in a loop")
     assert lineage(models[:1], ORDERS)["loop"] is None
+
+
+def test_a_very_wide_model_is_not_traced_column_by_column() -> None:
+    columns = ", ".join(f"c{i}" for i in range(MAX_TRACED_COLUMNS + 1))
+    result = lineage([model("silver", "w", f"SELECT {columns} FROM bronze_orders")], ORDERS)
+    assert result["columns"] == {"silver.w": None}
+    assert result["untraced"] == {"silver.w": f"it has more than {MAX_TRACED_COLUMNS} columns"}
+    assert result["edges"] == [{"from": "bronze.orders", "to": "silver.w"}]
+
+
+def test_lineage_is_worked_out_once_for_the_same_models_and_tables() -> None:
+    models = [model("silver", "a", "SELECT id FROM bronze_orders")]
+    assert lineage(models, ORDERS) is lineage([dict(m) for m in models], list(ORDERS))
+
+
+def test_a_model_traces_through_the_silver_models_it_reads_but_no_further() -> None:
+    # Each extra hop multiplies sqlglot's work on every overview load, so one hop it is.
+    models = [
+        model("silver", "a", "SELECT id FROM bronze_orders"),
+        model("silver", "b", "SELECT id FROM silver_a"),
+        model("gold", "c", "SELECT id FROM silver_b"),
+    ]
+    columns = lineage(models, ORDERS)["columns"]
+    assert columns["silver.b"] == {"id": [{"table": "bronze.orders", "column": "id"}]}
+    assert columns["gold.c"] == {"id": [{"table": "silver.a", "column": "id"}]}
+
+
+def test_a_model_sqlglot_cannot_place_a_column_of_is_not_traced_and_says_why() -> None:
+    sql = "SELECT id, o.nope FROM bronze_orders o"  # o.nope fails sqlglot's whole pass
+    result = lineage([model("gold", "g", sql)], ORDERS)
+    assert result["columns"] == {"gold.g": None}
+    assert result["untraced"] == {"gold.g": "a column could not be placed in a table it reads"}
