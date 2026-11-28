@@ -2,8 +2,9 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { busy, changeLine, columnList, LAYERS, type Layer, type Model, numericColumns, type Open, type Overview, type Preview, previewFromQuery, previewQuery, type Run, runLine, snapshotLabel } from "@/lib/lakehouse";
+import { busy, changeLine, columnList, LAYERS, lineageSummary, type Layer, type Model, numericColumns, type Open, type Overview, type Preview, previewFromQuery, previewQuery, type Run, runLine, snapshotLabel } from "@/lib/lakehouse";
 import { errorText } from "@/lib/post";
+import { LineageGraph } from "./LineageGraph";
 
 const CHECKS = [
   ["not_null", "Never empty"],
@@ -256,6 +257,16 @@ export function LakehouseView() {
           </button>
         </div>
       </section>
+
+      {Object.keys(data.lineage.columns).length > 0 && (
+        <section aria-labelledby="lake-lineage">
+          <h2 id="lake-lineage">Lineage</h2>
+          <p>
+            {lineageSummary(data.lineage)} It follows the saved SQL, so it shows before a run too.
+          </p>
+          <LineageGraph lineage={data.lineage} />
+        </section>
+      )}
 
       <section aria-labelledby="lake-history">
         <h2 id="lake-history">Snapshots</h2>

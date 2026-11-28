@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Lineage: the lakehouse page draws which tables each saved model reads, and lists where each of a model's columns comes from (total ← bronze.orders.amount), traced through other silver models' SQL even before they are built. A model whose SQL does not parse, or that selects * from a table not yet built, says it is not traced.
 - Data quality gates: each lakehouse model can name columns that must never be empty and columns that must be unique. The checks run on the new table inside the run's transaction; if one fails, the run stops, nothing is published, and the error says how many rows or values broke it.
 - Lakehouse models run in the order their tables need: a model runs after every silver model it reads, however they are listed, and models that read each other in a loop are refused with the loop named. All still run in one snapshot.
 - Join guard: the analyst may join tables only on declared keys, from the sample-dataset registry or the foreign keys in a .sql upload, and never across datasets. Cross joins, joins on computed or compared values, NATURAL JOIN and OR'd conditions are refused, and the retry is told which joins exist. The model sees the allowed joins, and each answer lists the joins it used and whether they were checked. Data that declares no keys (CSV uploads, the lakehouse) is not checked, and the answer says so. On the eval, every query the guard refused was rightly refused, and a join that only happened to give the right number now ends without an answer instead; see evals/RESULTS.md.

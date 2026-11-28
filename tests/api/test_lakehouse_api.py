@@ -423,3 +423,24 @@ def test_runs_saved_before_snapshots_were_kept_still_read(client: TestClient, en
         store.finish_lake_run(conn, run_id, {"orders": 3}, None)
         [run] = store.list_lake_runs(conn, 1)
     assert (run["result"], run["snapshot"]) == ({"orders": 3}, None)
+
+
+def test_the_overview_shows_which_tables_each_model_reads(
+    client: TestClient, ingest: FakeIngest
+) -> None:
+    headers = register(client)
+    client.put("/lakehouse/models", json={"models": GOOD}, headers=headers)
+    body = client.get("/lakehouse", headers=headers).json()
+    assert body["lineage"]["edges"] == [
+        {"from": "silver.paid", "to": "gold.total"},
+        {"from": "bronze.orders", "to": "silver.paid"},
+    ]
+
+
+def test_a_model_that_does_not_tokenize_never_breaks_the_overview(
+    client: TestClient, ingest: FakeIngest
+) -> None:
+    headers = register(client)
+    bad = [{"layer": "silver", "name": "x", "sql": "SELECT 'oops FROM bronze_orders"}]
+    client.put("/lakehouse/models", json={"models": bad}, headers=headers)
+    assert client.get("/lakehouse", headers=headers).status_code == 200

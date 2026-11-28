@@ -31,6 +31,7 @@ from schemalab.lakehouse import (
     Unavailable,
     check_models,
     lake_of,
+    lineage,
 )
 
 log = logging.getLogger(__name__)
@@ -162,6 +163,7 @@ def overview(user: UserDep, ingest: IngestDep, engine: EngineDep) -> dict[str, A
         "snapshots": snapshots,
         "runs": runs,
         "models": models,
+        "lineage": lineage(models, tables),
         "available": available,
     }
 

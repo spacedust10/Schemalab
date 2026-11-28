@@ -1284,3 +1284,9 @@ th[scope="row"] {
 .lake-preview h3:focus {
   outline: none;
 }
+.lake-lineage {
+  margin-block: var(--space-2);
+}
+.lake-lineage ul {
+  margin-block: var(--space-2);
+}
