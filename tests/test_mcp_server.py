@@ -250,3 +250,15 @@ def test_a_model_failure_names_what_to_check_but_not_the_providers_text(db: Path
         tools.ask(db, ScriptedGateway(down), "How many rows are there?")
     assert "secret-ish" not in str(caught.value)
     assert "Ollama is running" in str(caught.value)
+
+
+def test_a_model_failure_is_logged_by_model_and_error_class_only(
+    db: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    leaky = "auth failed for https://user:hunter2@llm.example/v1?key=sk-abc123"
+    down = litellm.APIConnectionError(leaky, llm_provider="ollama", model=MODEL)
+    with pytest.raises(ToolError):
+        tools.ask(db, ScriptedGateway(down), "How many rows are there?")
+    logged = caplog.text
+    assert MODEL in logged and "APIConnectionError" in logged
+    assert "hunter2" not in logged and "sk-abc123" not in logged
