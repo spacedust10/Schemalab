@@ -262,3 +262,14 @@ def test_a_model_failure_is_logged_by_model_and_error_class_only(
     logged = caplog.text
     assert MODEL in logged and "APIConnectionError" in logged
     assert "hunter2" not in logged and "sk-abc123" not in logged
+
+
+def test_a_failure_line_that_only_looks_like_a_model_is_never_logged(
+    db: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A provider's message spanning lines can hold "name: Word:" shapes of its own.
+    leaky = "refused\nuser:hunter2: Leak: rest"
+    down = litellm.APIConnectionError(leaky, llm_provider="ollama", model=MODEL)
+    with pytest.raises(ToolError):
+        tools.ask(db, ScriptedGateway(down), "How many rows are there?")
+    assert "hunter2" not in caplog.text and MODEL in caplog.text
