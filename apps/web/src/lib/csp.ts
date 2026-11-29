@@ -22,3 +22,14 @@ export function contentSecurityPolicy(development: boolean, nonce: string): stri
     "frame-ancestors 'none'",
   ].join("; ");
 }
+
+/**
+ * The Python worker's own policy (a worker's CSP comes from its script's response). Code a
+ * user runs there must not reach the network: same-origin, its requests would carry the
+ * session cookie and could call the API as them. So no connections at all; the page fetches
+ * Pyodide's files and hands them over (see scripts/python-worker.mjs). Scripts only from this
+ * site, for Pyodide's own modules.
+ */
+export function pythonWorkerPolicy(): string {
+  return ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'none'"].join("; ");
+}

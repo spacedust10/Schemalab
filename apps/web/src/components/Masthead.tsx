@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { SignOut } from "./SignOut";
 
-type Page = "ask" | "data" | "dashboard" | "normalize" | "er" | "algebra" | "lab" | "theory" | "plans" | "bench" | "patterns" | "pipelines" | "lakehouse" | "assignments";
+type Page = "ask" | "data" | "dashboard" | "normalize" | "er" | "algebra" | "python" | "lab" | "theory" | "plans" | "bench" | "patterns" | "pipelines" | "lakehouse" | "assignments";
 
 export function Masthead({ signedIn = false, current }: { signedIn?: boolean; current?: Page }) {
   return (
@@ -42,6 +42,9 @@ export function Masthead({ signedIn = false, current }: { signedIn?: boolean; cu
               aria-current={current === "algebra" ? "page" : undefined}
             >
               Algebra
+            </Link>
+            <Link href="/python" prefetch={false} aria-current={current === "python" ? "page" : undefined}>
+              Python
             </Link>
             <Link href="/lab" prefetch={false} aria-current={current === "lab" ? "page" : undefined}>
               Lab

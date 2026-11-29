@@ -165,4 +165,11 @@ describe("proxy guard", () => {
       expect(location, path).toBe(path === "/login" ? null : "http://localhost:3000/login");
     }
   });
+  it("gives the Python worker a policy with no network, so code in it cannot call the API as you", () => {
+    const worker = proxy(req("/pyodide/314.0.8/worker.mjs")).headers.get("content-security-policy") ?? "";
+    expect(worker).toContain("connect-src 'none'");
+    expect(worker).not.toContain("connect-src 'self'");
+    const page = proxy(req("/login")).headers.get("content-security-policy") ?? "";
+    expect(page).toContain("connect-src 'self'");
+  });
 });
