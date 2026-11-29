@@ -10,6 +10,7 @@ streamable HTTP transport behind an OAuth 2.1 resource server (the current spec 
 and resolve each token to a user's uploads.
 """
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,12 @@ from schemalab.llm import Gateway, NoModelsError, gateway_from_settings
 
 MAX_ROWS = 200  # enough to read; a client's model should aggregate rather than page through rows
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+# ask sends the question to a model provider: open world, and not idempotent, so a client can
+# ask the user before calling it.
+ASKS_A_MODEL = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+)
+logger = logging.getLogger(__name__)
 SAMPLE_TABLES = frozenset(s.table for d in REGISTRY.values() for s in d.sources)
 BUILD = "Build the sample data with: uv run python -m schemalab.datasets"
 
@@ -95,18 +102,22 @@ def ask(db: Path, gateway: Gateway, question: str, categories: bool = True) -> d
     but sample tables (public=True is right for those and nothing else). Result rows are not
     shared with the model: the client already gets them.
     """
-    if not _loaded(db) <= SAMPLE_TABLES:
-        raise ToolError(f"ask runs only on the sample database; this one holds more. {BUILD}")
-    events = list(run_agent(question, db, gateway, categories=categories, public=True))
+    loaded = _loaded(db)  # empty for a file that cannot be read: refused, never assumed fine
+    if not loaded or not loaded <= SAMPLE_TABLES:
+        raise ToolError(f"ask runs only on the sample database. {BUILD}")
+    events = list(
+        run_agent(question, db, gateway, categories=categories, public=True, tables=sorted(loaded))
+    )
     final = events[-1] if events else {}
     if final.get("step") != "answer":
         stage = final.get("stage", "the analyst")
-        hint = (
-            " Check that Ollama is running, or set GROQ_API_KEY or GEMINI_API_KEY."
-            if stage == "model"
-            else ""
-        )
-        raise ToolError(f"No answer ({stage} step): {final.get('message', 'it gave up')}{hint}")
+        if stage == "model":  # the provider's own text stays in the server's log (stderr)
+            logger.warning("no model answered: %s", final.get("message"))
+            raise ToolError(
+                "No model answered. Check that Ollama is running, or set GROQ_API_KEY or "
+                "GEMINI_API_KEY."
+            )
+        raise ToolError(f"No answer ({stage} step): {final.get('message', 'it gave up')}")
     result = next(e for e in reversed(events) if e["step"] == "result")
     return {
         "answer": final["text"],
@@ -147,9 +158,10 @@ def build_server(settings: Settings) -> MCPServer:
     def _run(sql: str) -> dict[str, Any]:
         return run_sql(db, sql)
 
-    @server.tool(name="ask", annotations=READ_ONLY)
+    @server.tool(name="ask", annotations=ASKS_A_MODEL)
     def _ask(question: str) -> dict[str, Any]:
-        """Ask Schemalab's analyst a question in English; it plans, writes and checks SQL."""
+        """Ask Schemalab's analyst a question in English; it plans, writes and checks SQL.
+        The question and the schema are sent to the configured model provider."""
         try:
             gateway = gateway_from_settings(settings)
         except NoModelsError as e:
