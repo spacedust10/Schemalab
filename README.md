@@ -89,6 +89,21 @@ uv run python -m schemalab.evals --critic both
 
 Results so far are in [evals/RESULTS.md](evals/RESULTS.md).
 
+### Use it from an MCP client
+
+`schemalab-mcp` is an MCP server over stdio for a local client such as Claude Desktop. It offers four read-only tools over the public sample data, all through the same SQL guard as the web app: `list_datasets`, `describe_schema` (structure, never values), `run_sql` (one SELECT over the sample tables only, joins checked, at most 200 rows, time-limited) and `ask` (the analyst's answer with its SQL and rows; needs a configured model, Ollama by default). Your uploads are not reachable from it. Add it to the client's config, for example:
+
+```json
+{
+  "mcpServers": {
+    "schemalab": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Schemalab", "schemalab-mcp"]
+    }
+  }
+}
+```
+
 ### See where the time goes
 
 Tracing is off by default. To turn it on, add `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318` to `.env` and start the stack with the `tracing` profile:

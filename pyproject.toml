@@ -21,7 +21,12 @@ dependencies = [
     "defusedxml>=0.7.1",
     "opentelemetry-sdk>=1.45.2",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+    "mcp>=2.3.0",
 ]
+
+
+[project.scripts]
+schemalab-mcp = "schemalab.mcp_server:main"  # MCP server over stdio for local clients
 
 [dependency-groups]
 dev = [
