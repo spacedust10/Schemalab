@@ -12,6 +12,7 @@ and resolve each token to a user's uploads.
 
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -113,7 +114,8 @@ def ask(db: Path, gateway: Gateway, question: str, categories: bool = True) -> d
     if final.get("step") != "answer":
         stage = final.get("stage", "the analyst")
         if stage == "model":
-            logger.warning("no model answered: %s", _models_and_errors(final.get("message", "")))
+            failed = _models_and_errors(final.get("message", ""), gateway.models)
+            logger.warning("no model answered: %s", failed)
             raise ToolError(
                 "No model answered. Check that Ollama is running, or set GROQ_API_KEY or "
                 "GEMINI_API_KEY."
@@ -131,11 +133,17 @@ def ask(db: Path, gateway: Gateway, question: str, categories: bool = True) -> d
     }
 
 
-def _models_and_errors(message: str) -> str:
+def _models_and_errors(message: str, models: Sequence[str]) -> str:
     """Each failed model and its error class, from the gateway's message, without the error
-    text: providers' messages can carry a base URL with credentials or a key."""
-    failures = re.findall(r"^([^\s:]+(?::[^\s:]+)?): (\w+):", message, flags=re.MULTILINE)
-    return "; ".join(f"{model}: {error}" for model, error in failures) or "no details"
+    text: providers' messages can carry a base URL with credentials or a key. Only lines that
+    start with one of the gateway's own models count; a provider's text can span lines."""
+    found = []
+    for line in message.splitlines():
+        for model in models:
+            rest = line.removeprefix(f"{model}: ")
+            if rest != line and (error := re.match(r"\w+(?=:)", rest)):
+                found.append(f"{model}: {error.group()}")
+    return "; ".join(found) or "no details"
 
 
 def build_server(settings: Settings) -> MCPServer:
