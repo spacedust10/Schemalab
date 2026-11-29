@@ -11,6 +11,7 @@ and resolve each token to a user's uploads.
 """
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -111,8 +112,8 @@ def ask(db: Path, gateway: Gateway, question: str, categories: bool = True) -> d
     final = events[-1] if events else {}
     if final.get("step") != "answer":
         stage = final.get("stage", "the analyst")
-        if stage == "model":  # the provider's own text stays in the server's log (stderr)
-            logger.warning("no model answered: %s", final.get("message"))
+        if stage == "model":
+            logger.warning("no model answered: %s", _models_and_errors(final.get("message", "")))
             raise ToolError(
                 "No model answered. Check that Ollama is running, or set GROQ_API_KEY or "
                 "GEMINI_API_KEY."
@@ -128,6 +129,13 @@ def ask(db: Path, gateway: Gateway, question: str, categories: bool = True) -> d
         "rows": result["rows"][:MAX_ROWS],
         "truncated": result["truncated"] or len(result["rows"]) > MAX_ROWS,
     }
+
+
+def _models_and_errors(message: str) -> str:
+    """Each failed model and its error class, from the gateway's message, without the error
+    text: providers' messages can carry a base URL with credentials or a key."""
+    failures = re.findall(r"^([^\s:]+(?::[^\s:]+)?): (\w+):", message, flags=re.MULTILINE)
+    return "; ".join(f"{model}: {error}" for model, error in failures) or "no details"
 
 
 def build_server(settings: Settings) -> MCPServer:
