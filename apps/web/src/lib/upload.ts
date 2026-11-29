@@ -11,6 +11,8 @@ export type ColumnProfile = {
   null_percent: number;
   /** "primary key" or "references table(column)", from a .sql upload. */
   note: string | null;
+  /** Why the column looks like personal data, whose values never reach the model; or null. */
+  personal: string | null;
 };
 
 export type Dataset = { name: string; rows: number; columns: ColumnProfile[] };

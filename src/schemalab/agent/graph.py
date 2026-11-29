@@ -12,7 +12,7 @@ it happens. Model prompts carry the schema and the agent's own SQL, never row va
 
 import json
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -32,6 +32,7 @@ from schemalab.guards.run import QueryResult, QueryTimeoutError, run_query
 from schemalab.guards.sql import UnsafeSQLError
 from schemalab.joingraph import joins_block
 from schemalab.llm import AllModelsFailedError, Completion, Gateway
+from schemalab.pii import flag_columns, mask
 from schemalab.tracing import attributes, span, tracer
 
 MAX_ATTEMPTS = 3
@@ -63,12 +64,15 @@ def run_agent(
     notes: Sequence[str] = (),
     critic: bool = True,
     categories: bool = False,
+    public: bool = False,
 ) -> Iterator[Event]:
     """Stream the analyst's events. Result rows reach the model only if `share_results`.
 
     `notes` are the asking user's corrections, added to the planner, writer and critic.
     `critic=False` skips the reviewer, for measuring what it adds (#24). `categories` lets the
-    model see the distinct values of short text columns, so it can spell filters right.
+    model see the distinct values of short text columns, so it can spell filters right;
+    unless the data is `public` (the built-in samples), columns that look like personal data
+    are left out of that.
     """
     if not _has_tables(db_path):
         yield {
@@ -89,6 +93,7 @@ def run_agent(
             prompts.notes_block(list(notes)),
             critic,
             categories,
+            public,
             trace.set_span_in_context(ask),
         )
         yield from graph.stream({"question": question, "attempt": 0}, stream_mode="custom")
@@ -103,6 +108,7 @@ def _build(
     notes: str,
     use_critic: bool,
     categories: bool,
+    public: bool,
     trace_context: Context,
 ) -> Any:
     models_used: list[str] = []  # the graph is built per question, so this is per run
@@ -118,7 +124,7 @@ def _build(
             return None
 
     def schema(state: State) -> State:
-        text = describe_schema(db_path, categories=categories)
+        text = describe_schema(db_path, categories=categories, public=public)
         tables = text.count(" rows)")
         if joins := joins_block(db_path):
             text += "\n\n" + joins
@@ -188,7 +194,7 @@ def _build(
         writer({"step": "retry", **failure, "attempt": attempt})
         # The user sees the full error; the model gets it with data values removed, since
         # database errors can quote cell contents ("Could not convert string 'x' ...").
-        problem = redact_values(message) if stage == "run" else message
+        problem = redact_values(message, _names(db_path, sql)) if stage == "run" else message
         if message.startswith("Binder Error"):
             # DuckDB's hint names one near match; models repeat a made-up column without the list.
             problem += "\n\nThe tables this query reads have only these columns:\n\n"
@@ -238,14 +244,14 @@ def _build(
             verb = "has" if len(bare) == 1 else "have"
             text = f"{_and(bare)} {verb} no rows, so there is nothing to show."
         elif share_results:
-            shown = rows[:20]
+            columns, shown = _shareable(result.columns, rows[:20], public)
             reply = ask_model(
                 [
                     {
                         "role": "user",
                         "content": prompts.ANSWER.format(
                             question=state["question"],
-                            columns=", ".join(result.columns),
+                            columns=", ".join(columns),
                             shown=len(shown),
                             total=len(rows),
                             rows="\n".join(map(str, shown)),
@@ -320,6 +326,18 @@ def _build(
     return g.compile()
 
 
+def _shareable(
+    columns: list[str], rows: list[list[Any]], public: bool
+) -> tuple[list[str], list[list[Any]]]:
+    """The result columns and rows the model may see: unless the data is public, none whose
+    name or values look like personal data. The user still sees every column."""
+    if public:
+        return columns, rows
+    flagged = flag_columns({c: [str(r[i]) for r in rows] for i, c in enumerate(columns)})
+    keep = [i for i, c in enumerate(columns) if c not in flagged]
+    return [columns[i] for i in keep], [[r[i] for i in keep] for r in rows]
+
+
 def _traced(name: str, step: Any, context: Context | None) -> Any:
     """A graph step that runs inside its own span, a child of the ask's."""
 
@@ -381,12 +399,37 @@ def _usage(reply: Completion) -> Event:
 
 
 _QUOTED = re.compile(r"'(?:[^']|'')*'")
+_DOUBLE_QUOTED = re.compile(r'"((?:[^"]|"")*)"')
 _NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")
 
 
-def redact_values(message: str) -> str:
-    """Strip quoted strings and bare numbers. Identifiers are double-quoted and survive."""
-    return _NUMBER.sub("<number>", _QUOTED.sub("'<value>'", message))
+def redact_values(message: str, names: Collection[str] = ()) -> str:
+    """A database error with its data values taken out, for the model's retry.
+
+    Single-quoted strings and bare numbers are values. Double-quoted text survives only if it
+    is one of `names` (what the query and the database call things): DuckDB double-quotes
+    cell values in some errors too ('invalid date field format: "ana@x.com"'). Anything shaped
+    like personal data is masked wherever it is, as `error(column)` puts the raw value in.
+    """
+    # Only the headline: DuckDB echoes the offending input on later lines, quoted or not
+    # ("Zanzibar Quill\n^" under a strptime error). Column mistakes get the schema appended.
+    message = message.split("\n", 1)[0]
+    known = {n.lower() for n in names}
+
+    def keep_names(m: re.Match[str]) -> str:
+        return m.group(0) if m.group(1).replace('""', '"').lower() in known else '"<value>"'
+
+    text = mask(_DOUBLE_QUOTED.sub(keep_names, message))
+    return _NUMBER.sub("<number>", _QUOTED.sub("'<value>'", text))
+
+
+def _names(db_path: Path, sql: str) -> set[str]:
+    """Every word in the query, and every table and column name in the database."""
+    with open_readonly(db_path) as con:
+        rows = con.execute(
+            "SELECT table_name, column_name FROM duckdb_columns() WHERE schema_name = 'main'"
+        ).fetchall()
+    return {n for row in rows for n in row} | set(re.findall(r"\w+", sql))
 
 
 def extract_sql(text: str) -> str:

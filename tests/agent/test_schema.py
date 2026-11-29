@@ -119,3 +119,14 @@ def test_high_cardinality_columns_skip_the_exact_distinct(
     monkeypatch.setattr(schema, "_distinct_values", lambda *a: seen.append(a[2]) or real(*a))
     describe_schema(survey, categories=True)
     assert "note" not in seen and "sex" in seen
+
+
+def test_only_the_public_sample_data_shares_a_column_named_like_personal_data(
+    tmp_path: Path,
+) -> None:
+    # The guard is for users' own tables; the sample data's `name` holds county names.
+    db = tmp_path / "s.duckdb"
+    with duckdb.connect(str(db)) as con:
+        con.execute("CREATE TABLE mi (name VARCHAR); INSERT INTO mi VALUES ('Kent County, MI')")
+    assert "'Kent County, MI'" in describe_schema(db, categories=True, public=True)
+    assert "'Kent County, MI'" not in describe_schema(db, categories=True)

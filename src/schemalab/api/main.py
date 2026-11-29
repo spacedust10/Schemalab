@@ -124,6 +124,7 @@ def create_app() -> FastAPI:
                         if body.dataset == "sample"
                         else body.share_categories
                     ),
+                    public=body.dataset == "sample",
                 ),
                 on_done=save,
             ),

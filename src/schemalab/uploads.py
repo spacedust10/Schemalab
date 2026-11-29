@@ -23,7 +23,9 @@ import duckdb
 import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
 
+from schemalab.agent.schema import CATEGORY_TIMEOUT_S, MAX_CATEGORIES
 from schemalab.guards.engine import open_readonly
+from schemalab.pii import flag_columns
 from schemalab.sqldump import NULL, DumpError, ident, read_dump
 
 MAX_BYTES = 50 * 1024 * 1024
@@ -304,6 +306,31 @@ def _tables(con: duckdb.DuckDBPyConnection) -> list[str]:
     return [r[0] for r in rows]
 
 
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _sample(con: duckdb.DuckDBPyConnection, table: str, column: str) -> list[str]:
+    """Distinct values for the personal-data rules: as many as the schema would share.
+
+    Bounded like the schema's category scan, so a large upload cannot stall the overview; a
+    column that times out is judged by its name alone.
+    """
+    timer = threading.Timer(CATEGORY_TIMEOUT_S, con.interrupt)
+    timer.start()
+    try:
+        # Names come from the catalog (made safe by ident() at import) and are quoted anyway.
+        rows = con.execute(
+            f"SELECT DISTINCT {_quoted(column)} FROM {_quoted(table)} "  # noqa: S608
+            f"WHERE {_quoted(column)} IS NOT NULL LIMIT {MAX_CATEGORIES + 1}"
+        ).fetchall()
+    except duckdb.InterruptException:
+        return []
+    finally:
+        timer.cancel()
+    return [r[0] for r in rows]
+
+
 def list_tables(db: Path) -> list[dict[str, Any]]:
     """Every uploaded table with its row count and a profile of each column."""
     if not db.exists():
@@ -324,6 +351,8 @@ def list_tables(db: Path) -> list[dict[str, Any]]:
             columns = []
             for values in summary:
                 s = dict(zip(cols, values, strict=True))
+                column = s["column_name"]
+                sample = _sample(con, name, column) if s["column_type"] == "VARCHAR" else []
                 columns.append(
                     {
                         "name": s["column_name"],
@@ -333,6 +362,8 @@ def list_tables(db: Path) -> list[dict[str, Any]]:
                         "distinct": s["approx_unique"],
                         "null_percent": float(s["null_percentage"] or 0),
                         "note": notes.get(s["column_name"]) or None,
+                        # Why its values are never shown to the model, if they look personal.
+                        "personal": flag_columns({column: sample}).get(column),
                     }
                 )
             (comment,) = con.execute(

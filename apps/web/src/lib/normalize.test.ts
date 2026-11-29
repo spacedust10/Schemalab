@@ -6,7 +6,7 @@ import { fromDataset, showAttrs, showFD } from "./normalize";
 import type { ColumnProfile, Dataset } from "./upload";
 
 const col = (name: string, note: string | null = null): ColumnProfile => ({
-  name, type: "INTEGER", min: null, max: null, distinct: 0, null_percent: 0, note,
+  name, type: "INTEGER", min: null, max: null, distinct: 0, null_percent: 0, note, personal: null,
 });
 
 describe("fromDataset", () => {
