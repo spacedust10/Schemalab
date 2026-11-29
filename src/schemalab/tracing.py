@@ -5,26 +5,29 @@ walls keep content out of traces:
 - `attributes()` and `span()`: our own spans take only known keys, a label key only a short
   identifier, and a failure is marked by exception class, never its message (which quotes
   SQL and values).
-- `safe()`: every span is filtered on its way out, including the request spans FastAPI's
-  instrumentation makes, which would otherwise carry the full URL with its query string, path
-  parameters, the user agent, the caller's address and exception messages with stack traces.
+- `safe()`: every span is filtered on its way out, including FastAPI's own request spans.
+  FastAPI traces only through a provider this module built (`telemetry()`), never another
+  one, which would have no filter.
 """
 
+import logging
 import os
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi.telemetry import TelemetryConfig
 from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.trace import Span, Status, StatusCode
 
 tracer = trace.get_tracer("schemalab")
+logger = logging.getLogger(__name__)
+_OURS = "_schemalab_safe"  # set on providers this module built, which filter every export
 
 _LABELS = {"node", "model", "outcome", "service"}  # short identifiers only
 _NUMBERS = {
@@ -124,19 +127,52 @@ def safe(exporter: SpanExporter) -> SpanExporter:
     return _Safe(exporter)
 
 
-def setup(app: FastAPI, service: str) -> None:
-    """Trace the app's requests; export, through `safe()`, only when an endpoint is set.
+def provider(
+    exporter: SpanExporter,
+    service: str,
+    processor: Callable[[SpanExporter], Any] = BatchSpanProcessor,
+) -> TracerProvider:
+    """A provider whose every span leaves through `safe()`, marked as Schemalab's own."""
+    made = TracerProvider(resource=Resource.create({"service.name": service}))
+    made.add_span_processor(processor(safe(exporter)))
+    setattr(made, _OURS, True)
+    return made
 
-    Without an endpoint the global tracer stays a no-op, so instrumenting costs nothing.
+
+# FastAPI's native telemetry, all off. Its logs signal records exception messages and stack
+# traces; metrics are not used.
+_OFF: TelemetryConfig = {
+    "tracing": False,
+    "metrics": False,
+    "logs": False,
+    "operation_spans": False,
+    "auto_configure": False,
+}
+
+
+def through(current: Any) -> TelemetryConfig:
+    """FastAPI telemetry settings that trace requests through `current` only if it is ours.
+
+    Any other provider (set by an auto-instrumentation wrapper, say) has no export filter, and
+    request spans carry URLs, the caller and exception messages: tracing stays off.
     """
-    if os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") and not isinstance(
-        trace.get_tracer_provider(), TracerProvider
-    ):
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    if not getattr(current, _OURS, False):
+        logger.warning("Another OpenTelemetry provider is set; requests will not be traced.")
+        return TelemetryConfig(**_OFF)
+    on = TelemetryConfig(**_OFF)
+    on["tracing"] = on["operation_spans"] = True
+    on["tracer_provider"] = current
+    return on
 
-        provider = TracerProvider(resource=Resource.create({"service.name": service}))
-        provider.add_span_processor(BatchSpanProcessor(safe(OTLPSpanExporter())))
-        trace.set_tracer_provider(provider)
-    FastAPIInstrumentor.instrument_app(app)
+
+def telemetry(service: str) -> TelemetryConfig:
+    """FastAPI(telemetry=...) for this service: off unless an OTLP endpoint is set."""
+    if not os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        return TelemetryConfig(**_OFF)
+    current = trace.get_tracer_provider()
+    if not isinstance(current, TracerProvider):  # still the default no-op: install ours
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+        current = provider(OTLPSpanExporter(), service)
+        trace.set_tracer_provider(current)
+    return through(current)

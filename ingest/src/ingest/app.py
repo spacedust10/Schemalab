@@ -70,8 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not hmac.compare_digest(authorization.encode(), expected):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not the API.")
 
-    app = FastAPI(title="Schemalab ingest")
-    tracing.setup(app)
+    app = FastAPI(title="Schemalab ingest", telemetry=tracing.telemetry())
     lakes = APIRouter(prefix="/lakes/{name}", dependencies=[Depends(caller)])
 
     def lake_name(name: str) -> str:
