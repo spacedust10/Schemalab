@@ -1,8 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE } from "@/lib/api";
-import { contentSecurityPolicy } from "@/lib/csp";
+import { contentSecurityPolicy, pythonWorkerPolicy } from "@/lib/csp";
 
-const SIGNED_IN = /^\/(data|dashboard|normalize|er|algebra|lab|theory|plans|bench|patterns|pipelines|lakehouse|assignments(\/[^/]+(\/dashboard)?)?)?$/;
+const PYTHON_WORKER = /^\/pyodide\/[^/]+\/worker\.mjs$/;
+const SIGNED_IN = /^\/(data|dashboard|normalize|er|algebra|python|lab|theory|plans|bench|patterns|pipelines|lakehouse|assignments(\/[^/]+(\/dashboard)?)?)?$/;
 
 /**
  * Gives every page a fresh script nonce in its Content-Security-Policy; Next.js reads it
@@ -13,6 +14,11 @@ const SIGNED_IN = /^\/(data|dashboard|normalize|er|algebra|lab|theory|plans|benc
 export function proxy(request: NextRequest): NextResponse {
   if (SIGNED_IN.test(request.nextUrl.pathname) && !request.cookies.has(SESSION_COOKIE)) {
     return NextResponse.redirect(new URL("/login", request.url));
+  }
+  if (PYTHON_WORKER.test(request.nextUrl.pathname)) {
+    const response = NextResponse.next();
+    response.headers.set("Content-Security-Policy", pythonWorkerPolicy());
+    return response;
   }
   const csp = contentSecurityPolicy(process.env.NODE_ENV === "development", btoa(crypto.randomUUID()));
   const headers = new Headers(request.headers);

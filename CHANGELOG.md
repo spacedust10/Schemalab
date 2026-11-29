@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Python: a new page loads a query's result (sample data, your tables or your lakehouse; up to 5,000 rows, through the SQL guard) as a pandas DataFrame `df`, then runs your Python on it in the browser with Pyodide. Stop ends a run that will not finish. Python there has no network, so code you paste cannot call this site's API as you. Python, pandas and numpy are served from this site; the build downloads the package wheels once and checks each against the SHA-256 in Pyodide's lock file.
+
 - MCP server: `schemalab-mcp` lets a local MCP client (Claude Desktop, an IDE) use the sample data over stdio, through four read-only tools: list_datasets (with whether each is loaded), describe_schema (no values), run_sql (sample tables only, through the SQL guard, join check, 200-row cap and time limit; a refusal is a tool error) and ask (the analyst's answer, SQL, confidence and up to 200 rows; marked as reaching a model provider, so a client can ask first, and held to the sample tables down to each query). Users' uploads are not reachable from it, it opens no port, and stdout carries only the protocol.
 
 - Personal data guard: when you let the model see category values for your own tables, columns that look like personal data are left out and the schema says "values withheld" with the reason. A column is flagged by its name (name, email, phone, address, birth date and similar) or its values (emails, phone numbers, Luhn-valid card numbers, IP addresses, US Social Security numbers). The column profile marks flagged columns. People's names in a column named otherwise are not caught, and the page says so. The public sample data is unchanged.

@@ -42,3 +42,5 @@ next-env.d.ts
 
 # Self-hosted DuckDB-WASM, copied from node_modules by scripts/copy-duckdb.mjs
 /public/duckdb/
+# Self-hosted Pyodide and its wheels, put there by scripts/copy-pyodide.mjs
+/public/pyodide/

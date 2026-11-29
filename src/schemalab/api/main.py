@@ -29,6 +29,7 @@ from schemalab.api.lakehouse import LakeDir
 from schemalab.api.lakehouse import router as lakehouse_router
 from schemalab.api.normalize import router as normalize_router
 from schemalab.api.pins import router as pins_router
+from schemalab.api.python import router as python_router
 from schemalab.api.theory import router as theory_router
 from schemalab.config import Settings, get_settings
 from schemalab.llm import Gateway
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(bench_router)
     app.include_router(assignments_router)
     app.include_router(lakehouse_router)
+    app.include_router(python_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
