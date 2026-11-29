@@ -65,6 +65,7 @@ def run_agent(
     critic: bool = True,
     categories: bool = False,
     public: bool = False,
+    tables: Collection[str] | None = None,
 ) -> Iterator[Event]:
     """Stream the analyst's events. Result rows reach the model only if `share_results`.
 
@@ -72,7 +73,8 @@ def run_agent(
     `critic=False` skips the reviewer, for measuring what it adds (#24). `categories` lets the
     model see the distinct values of short text columns, so it can spell filters right;
     unless the data is `public` (the built-in samples), columns that look like personal data
-    are left out of that.
+    are left out of that. `tables`, if given, is all the model is shown and all its queries
+    may read, enforced by the SQL guard.
     """
     if not _has_tables(db_path):
         yield {
@@ -94,6 +96,7 @@ def run_agent(
             critic,
             categories,
             public,
+            tables,
             trace.set_span_in_context(ask),
         )
         yield from graph.stream({"question": question, "attempt": 0}, stream_mode="custom")
@@ -109,6 +112,7 @@ def _build(
     use_critic: bool,
     categories: bool,
     public: bool,
+    tables: Collection[str] | None,
     trace_context: Context,
 ) -> Any:
     models_used: list[str] = []  # the graph is built per question, so this is per run
@@ -124,11 +128,11 @@ def _build(
             return None
 
     def schema(state: State) -> State:
-        text = describe_schema(db_path, categories=categories, public=public)
-        tables = text.count(" rows)")
+        text = describe_schema(db_path, tables, categories=categories, public=public)
+        shown = text.count(" rows)")
         if joins := joins_block(db_path):
             text += "\n\n" + joins
-        get_stream_writer()({"step": "schema", "tables": tables})
+        get_stream_writer()({"step": "schema", "tables": shown})
         return {"schema": text}
 
     def plan(state: State) -> State:
@@ -170,7 +174,7 @@ def _build(
         attempt, sql = state["attempt"], state["sql"]
         stage: Literal["guard", "run"]
         try:
-            result = run_query(db_path, sql, check_joins=True)
+            result = run_query(db_path, sql, tables, check_joins=True)
         except UnsafeSQLError as e:
             stage, message = "guard", str(e)
         except (QueryTimeoutError, duckdb.Error) as e:

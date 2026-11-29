@@ -146,6 +146,11 @@ async def test_a_client_over_stdio_sees_four_read_only_tools_and_can_query(db: P
         names = sorted(t.name for t in listed.tools)
         assert names == ["ask", "describe_schema", "list_datasets", "run_sql"]
         assert all(t.annotations and t.annotations.read_only_hint for t in listed.tools)
+        # ask sends the question to a model provider: open world, so clients ask first.
+        open_world = {
+            t.name for t in listed.tools if t.annotations and t.annotations.open_world_hint
+        }
+        assert open_world == {"ask"}
         ok = await session.call_tool("run_sql", {"sql": "SELECT count(*) AS n FROM mi_insurance"})
         assert not ok.is_error and "500" in str(ok.content)
         refused = await session.call_tool("run_sql", {"sql": "DROP TABLE mi_insurance"})
@@ -214,3 +219,34 @@ def test_stdout_carries_only_protocol_messages_even_when_the_model_is_down(db: P
     answer = next(r for r in replies if r.get("id") == 2)
     assert answer["result"]["isError"] is True
     assert "Ollama" in json.dumps(answer)  # says what to check
+
+
+def test_ask_fails_closed_on_a_file_it_cannot_read(tmp_path: Path) -> None:
+    junk = tmp_path / "junk.duckdb"
+    junk.write_bytes(b"not a database")
+    with pytest.raises(ToolError, match="only on the sample database"):
+        tools.ask(junk, ScriptedGateway(), "Anything?")
+
+
+def test_the_analyst_held_to_some_tables_cannot_see_or_query_others(mixed: Path) -> None:
+    from schemalab.agent.graph import run_agent
+
+    gw = ScriptedGateway(
+        "Read it.",
+        "SELECT v FROM secret_extra",
+        "SELECT v FROM secret_extra",
+        "SELECT v FROM secret_extra",
+    )
+    events = list(run_agent("What is v?", mixed, gw, tables=["mi_insurance"], public=True))
+    assert "secret_extra" not in gw.prompt(0)  # not in the schema the model is shown
+    assert events[-1]["step"] == "error" and events[-1]["stage"] == "guard"
+
+
+def test_a_model_failure_names_what_to_check_but_not_the_providers_text(db: Path) -> None:
+    down = litellm.APIConnectionError(
+        "secret-ish provider detail", llm_provider="ollama", model=MODEL
+    )
+    with pytest.raises(ToolError) as caught:
+        tools.ask(db, ScriptedGateway(down), "How many rows are there?")
+    assert "secret-ish" not in str(caught.value)
+    assert "Ollama is running" in str(caught.value)
