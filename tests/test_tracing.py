@@ -11,25 +11,28 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from schemalab.api.main import get_gateway
-from schemalab.tracing import attributes, safe
+from schemalab import tracing
+from schemalab.api.main import create_app, get_gateway
+from schemalab.tracing import attributes
 from tests.agent.scripted import ScriptedGateway
 from tests.conftest import register
 
 QUESTION = "How many customers live in Ypsilanti?"
 SQL = "SELECT count(*) AS n FROM customers"
 
+ENDPOINT = "OTEL_EXPORTER_OTLP_ENDPOINT"
 _EXPORTER = InMemorySpanExporter()
-_PROVIDER = TracerProvider()
-# The same filter the real exporter goes through, so these tests see what Jaeger would.
-_PROVIDER.add_span_processor(SimpleSpanProcessor(safe(_EXPORTER)))
+# Built the way setup() builds the real one, through the same export filter, so these tests
+# see what Jaeger would.
+_PROVIDER = tracing.provider(_EXPORTER, "schemalab-api", SimpleSpanProcessor)
 
 
-@pytest.fixture
-def spans() -> Iterator[InMemorySpanExporter]:
+@pytest.fixture(autouse=True)  # before `app`, which reads the endpoint when it is built
+def spans(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     # The global provider can be set once per process; every test here shares it.
     if not isinstance(trace.get_tracer_provider(), TracerProvider):
         trace.set_tracer_provider(_PROVIDER)
+    monkeypatch.setenv(ENDPOINT, "http://jaeger:4318")
     _EXPORTER.clear()
     yield _EXPORTER
 
@@ -170,3 +173,26 @@ def test_the_request_layer_exports_the_route_not_the_url_the_caller_or_the_error
     )
     assert "zebulon" not in dump.lower()
     assert "testclient" not in dump.lower()  # the client address
+
+
+def test_without_an_endpoint_no_request_is_traced(
+    spans: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ENDPOINT)
+    assert TestClient(create_app()).get("/health").status_code == 200
+    assert not [s for s in spans.get_finished_spans() if s.name.startswith("GET /health")]
+
+
+def test_a_provider_someone_else_set_is_never_traced_through() -> None:
+    # Theirs has no export filter: tracing requests through it would send URLs and messages.
+    theirs = InMemorySpanExporter()
+    foreign = TracerProvider()
+    foreign.add_span_processor(SimpleSpanProcessor(theirs))
+    app = FastAPI(telemetry=tracing.through(foreign))
+
+    @app.get("/x/{who}")
+    def x(who: str) -> None:
+        raise RuntimeError(who)
+
+    assert TestClient(app, raise_server_exceptions=False).get("/x/zebulon").status_code == 500
+    assert theirs.get_finished_spans() == ()

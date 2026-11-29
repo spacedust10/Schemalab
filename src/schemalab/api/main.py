@@ -61,8 +61,9 @@ def _sse(
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Schemalab API", version=__version__)
-    tracing.setup(app, "schemalab-api")
+    app = FastAPI(
+        title="Schemalab API", version=__version__, telemetry=tracing.telemetry("schemalab-api")
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
