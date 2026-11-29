@@ -168,6 +168,13 @@ export function AskView() {
                 Let the model see category values (short text columns only), for better filters
               </label>
             )}
+            {source === "mine" && shareCategories && (
+              <p className="hint">
+                Columns that look like personal data are never shared: emails, phone numbers, card numbers, IPv4 addresses and
+                US Social Security numbers, and columns named like name, email, address, birth date, username or password.
+                People&apos;s names in a column named otherwise are not caught.
+              </p>
+            )}
           </fieldset>
           <div className="field">
             <label htmlFor="q">Your question</label>

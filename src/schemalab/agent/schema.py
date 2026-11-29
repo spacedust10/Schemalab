@@ -13,6 +13,7 @@ from pathlib import Path
 import duckdb
 
 from schemalab.guards.engine import open_readonly
+from schemalab.pii import flag_columns
 
 MAX_CATEGORIES = 100  # more distinct values than this is free text or an id, not a category
 MAX_VALUE_CHARS = 60
@@ -20,9 +21,16 @@ CATEGORY_TIMEOUT_S = 2.0  # per column
 
 
 def describe_schema(
-    db_path: Path, tables: Collection[str] | None = None, categories: bool = False
+    db_path: Path,
+    tables: Collection[str] | None = None,
+    categories: bool = False,
+    public: bool = False,
 ) -> str:
-    """One block per table: name, row count, then one `column TYPE` line per column."""
+    """One block per table: name, row count, then one `column TYPE` line per column.
+
+    Unless the data is `public` (the built-in samples), a column that looks like personal
+    data never has its values listed, even when `categories` asks for them.
+    """
     with open_readonly(db_path) as con:
         columns = con.execute(
             # comment: key notes from .sql uploads, such as "references customers(id)".
@@ -41,10 +49,24 @@ def describe_schema(
                 blocks.append(f"{table} ({count} rows)")
                 current = table
             notes = [comment] if comment else []
-            if categories and dtype == "VARCHAR" and (values := _categories(con, table, column)):
-                notes.append("values: " + ", ".join(values))
+            if categories and dtype == "VARCHAR":
+                notes += _category_note(con, table, column, public)
             blocks[-1] += f"\n  {column} {dtype}" + (f" -- {'; '.join(notes)}" if notes else "")
     return "\n\n".join(blocks)
+
+
+def _category_note(
+    con: duckdb.DuckDBPyConnection, table: str, column: str, public: bool
+) -> list[str]:
+    """The column's values for the model, why they are withheld, or nothing."""
+    if not public and (why := flag_columns({column: []}).get(column)):
+        return [f"values withheld: {why}"]  # decided by the name: the values are not read
+    values = _categories(con, table, column)
+    if not values:
+        return []
+    if not public and (why := flag_columns({column: values}).get(column)):
+        return [f"values withheld: {why}"]
+    return ["values: " + ", ".join(values)]
 
 
 def _categories(con: duckdb.DuckDBPyConnection, table: str, column: str) -> list[str] | None:

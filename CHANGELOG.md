@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Personal data guard: when you let the model see category values for your own tables, columns that look like personal data are left out and the schema says "values withheld" with the reason. A column is flagged by its name (name, email, phone, address, birth date and similar) or its values (emails, phone numbers, Luhn-valid card numbers, IP addresses, US Social Security numbers). The column profile marks flagged columns. People's names in a column named otherwise are not caught, and the page says so. The public sample data is unchanged.
+- Fewer values reach the model by other routes: a database error sent back for a retry keeps only its first line, with values that are not table or column names, and anything shaped like personal data, masked (DuckDB quotes and echoes cell values in some errors). When result rows are shared with the model, columns that look personal are left out; you still see them.
+
 - Tracing: with the Compose `tracing` profile, every question is one OpenTelemetry trace in Jaeger, from the request through each agent step to each model call (model, tokens, latency, fallbacks) and each guarded query (rows, outcome), plus ingest's requests. Spans never carry the question, a prompt, the answer, SQL text or a row value. Off unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
 
 ## 0.3.1 (2026-11-28)

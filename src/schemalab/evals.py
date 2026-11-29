@@ -91,7 +91,9 @@ def run_case(
     case: Case, db: Path, gateway: Gateway, critic: bool = True, categories: bool = False
 ) -> dict[str, Any]:
     start = time.perf_counter()
-    events = list(run_agent(case.question, db, gateway, critic=critic, categories=categories))
+    events = list(
+        run_agent(case.question, db, gateway, critic=critic, categories=categories, public=True)
+    )
     seconds = round(time.perf_counter() - start, 1)
     final = events[-1] if events else {}
     rows = next((e["rows"] for e in reversed(events) if e["step"] == "result"), None)

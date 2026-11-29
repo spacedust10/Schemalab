@@ -163,11 +163,14 @@ def test_extracts_sql_from_model_replies(text: str) -> None:
 def test_database_errors_reach_the_model_without_row_values(tmp_path: Path) -> None:
     db = tmp_path / "p.duckdb"
     with duckdb.connect(str(db)) as con:
-        con.execute("CREATE TABLE patients (full_name VARCHAR, balance BIGINT)")
-        con.execute("INSERT INTO patients VALUES ('Zanzibar Quill', 987654321)")
+        con.execute("CREATE TABLE patients (full_name VARCHAR, balance BIGINT, contact VARCHAR)")
+        con.execute("INSERT INTO patients VALUES ('Zanzibar Quill', 987654321, 'zq@example.com')")
     leaky = [
         "SELECT CAST(full_name AS INTEGER) FROM patients",  # quotes the string value
         "SELECT CAST(balance AS TINYINT) FROM patients",  # quotes the number
+        "SELECT CAST(full_name AS DATE) FROM patients",  # double-quotes the value
+        "SELECT strptime(full_name, '%Y') FROM patients",  # double-quotes it too
+        "SELECT error(contact) FROM patients",  # the raw value, no quotes at all
     ]
     for sql in leaky:
         gw = ScriptedGateway(PLAN, sql, "SELECT count(*) FROM patients", OK)
@@ -175,8 +178,9 @@ def test_database_errors_reach_the_model_without_row_values(tmp_path: Path) -> N
         retry = events[2]
         assert retry["step"] == "retry" and retry["stage"] == "run"
         retry_prompt = gw.prompt(2)
-        assert "Zanzibar" not in retry_prompt and "987654321" not in retry_prompt, retry_prompt
-        assert "Conversion Error" in retry_prompt  # the model still learns what went wrong
+        for value in ["Zanzibar", "987654321", "zq@example.com"]:
+            assert value not in retry_prompt, (sql, retry_prompt)
+        assert "Error" in retry_prompt  # the model still learns what went wrong
 
 
 @pytest.mark.parametrize(
@@ -191,11 +195,13 @@ def test_database_errors_reach_the_model_without_row_values(tmp_path: Path) -> N
             "Type INT64 with value <number> can't be cast",
         ),
         ('Referenced column "nope" not found', 'Referenced column "nope" not found'),
+        ('invalid date field format: "ana@x.com"', 'invalid date field format: "<value>"'),
+        ("Invalid Input Error: zq@example.com", "Invalid Input Error: <value>"),
         ("value 'O''Brien' and -3.5", "value '<value>' and <number>"),
     ],
 )
 def test_redact_values_keeps_identifiers_and_types(message: str, expected: str) -> None:
-    assert redact_values(message) == expected
+    assert redact_values(message, {"nope"}) == expected
 
 
 def test_missing_database_says_how_to_build_it(tmp_path: Path) -> None:
@@ -250,7 +256,8 @@ def test_category_values_reach_the_model_only_when_allowed(sample_db: Path) -> N
     assert answer["provenance"]["categories_shared_with_model"] is False
 
     shown = ScriptedGateway(PLAN, GOOD_SQL, OK)
-    answer = list(run_agent("How many orders?", sample_db, shown, categories=True))[-1]
+    # public: the sample data, whose `name` column is not withheld as personal data
+    answer = list(run_agent("How many orders?", sample_db, shown, categories=True, public=True))[-1]
     assert "name VARCHAR -- values: 'c0', 'c1'" in shown.prompt(0)
     assert "name VARCHAR -- values:" in shown.prompt(1)  # the SQL writer sees them too
     assert answer["provenance"]["categories_shared_with_model"] is True
@@ -301,3 +308,18 @@ def test_answers_on_data_without_keys_say_joins_went_unchecked(sample_db: Path) 
     provenance = run(sample_db, gw)[-1]["provenance"]
     assert provenance["joins_checked"] is False
     assert "columns from both" not in gw.prompt(0)
+
+
+def test_shared_result_rows_leave_out_columns_that_look_personal(tmp_path: Path) -> None:
+    db = tmp_path / "p.duckdb"
+    with duckdb.connect(str(db)) as con:
+        con.execute("CREATE TABLE people (region VARCHAR, contact VARCHAR, spent BIGINT)")
+        con.execute("INSERT INTO people VALUES ('North', 'zq@example.com', 7)")
+    sql = "SELECT region, contact, spent FROM people"
+    gw = ScriptedGateway(PLAN, sql, OK, "One person in North spent 7.")
+    events = list(run_agent("Who spent what?", db, gw, share_results=True))
+    answer_prompt = gw.prompt(3)
+    assert "North" in answer_prompt and "7" in answer_prompt
+    assert "zq@example.com" not in answer_prompt and "contact" not in answer_prompt
+    result = next(e for e in events if e["step"] == "result")
+    assert result["rows"] == [["North", "zq@example.com", 7]]  # the user still sees it all

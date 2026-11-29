@@ -56,7 +56,7 @@ describe("addedText", () => {
 
 describe("relationships", () => {
   const col = (name: string, note: string | null = null) => ({
-    name, type: "INTEGER", min: null, max: null, distinct: 0, null_percent: 0, note,
+    name, type: "INTEGER", min: null, max: null, distinct: 0, null_percent: 0, note, personal: null,
   });
   const tables: Dataset[] = [
     { name: "orders", rows: 2, columns: [col("id", "primary key"), col("customer_id", "references customers(id)")] },

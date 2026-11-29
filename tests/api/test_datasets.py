@@ -173,3 +173,41 @@ def test_uploaded_tables_share_category_values_only_on_request(
         got = events(client, headers, payload)
         assert ("'North'" in gw.prompt(0)) is visible
         assert got[-1]["provenance"]["categories_shared_with_model"] is visible
+
+
+def test_shared_categories_never_include_columns_that_look_personal(
+    app: FastAPI, client: TestClient
+) -> None:
+    headers = register(client)
+    csv = (
+        b"region,contact,customer_name,amount\n"
+        b"North,ana@example.com,Ana Ruiz,1\n"
+        b"South,(734) 555-0142,Bo Chen,2\n"
+    )
+    upload(client, headers, body=csv, name="sales.csv")
+    gw = ScriptedGateway("Sum.", "SELECT sum(amount) FROM sales", '{"ok": true}')
+    app.dependency_overrides[get_gateway] = lambda: gw
+    payload = {"question": "Total?", "dataset": "mine", "share_categories": True}
+    events(client, headers, payload)
+    prompt = gw.prompt(0)
+    assert "'North'" in prompt  # an ordinary category is still shared
+    for leaked in ["ana@example.com", "555-0142", "Ana Ruiz", "Bo Chen"]:
+        assert leaked not in prompt
+    assert "contact VARCHAR -- values withheld: values look like" in prompt  # emails, phones
+    assert "customer_name VARCHAR -- values withheld: its name suggests personal data" in prompt
+
+
+def test_the_column_profile_marks_columns_that_look_personal(client: TestClient) -> None:
+    headers = register(client)
+    csv = (
+        b"region,contact,dob,amount\nNorth,ana@example.com,1990-01-02,1\nSouth,bo@example.com,,2\n"
+    )
+    upload(client, headers, body=csv, name="sales.csv")
+    [table] = client.get("/datasets", headers=headers).json()
+    personal = {c["name"]: c["personal"] for c in table["columns"]}
+    assert personal == {
+        "region": None,
+        "contact": "values look like email addresses",
+        "dob": "its name suggests personal data",
+        "amount": None,
+    }
