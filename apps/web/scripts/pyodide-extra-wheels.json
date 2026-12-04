@@ -1,0 +1,15 @@
+[
+  {
+    "import": "flaml",
+    "file_name": "flaml-2.8.0-py3-none-any.whl",
+    "sha256": "ea798a55929d8d0381183d23255bfcb53da01a7829bbb18d674c637a27ecced4",
+    "url": "https://files.pythonhosted.org/packages/26/97/c42da8db616b9fb5118d16d2210e15e1b412ff9b08ee7bc2f81257208d1a/flaml-2.8.0-py3-none-any.whl",
+    "depends": [
+      "pandas",
+      "scipy",
+      "scikit-learn",
+      "lightgbm",
+      "xgboost"
+    ]
+  }
+]

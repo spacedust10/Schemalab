@@ -61,3 +61,20 @@ describe("fetching a wheel", () => {
     expect(cache.has("w.whl")).toBe(false);
   });
 });
+
+describe("a wheel from outside Pyodide's distribution", () => {
+  it("downloads from its own pinned URL and must still match its SHA-256", async () => {
+    const bytes = Buffer.from("flaml wheel");
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const asked: string[] = [];
+    const fetcher = async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return new Response(new Uint8Array(bytes));
+    };
+    const wheel = { file_name: "flaml.whl", sha256: sha, url: "https://pypi.example/flaml.whl" };
+    await fetchWheel(wheel, "https://cdn.example/", new Map(), fetcher);
+    expect(asked).toEqual(["https://pypi.example/flaml.whl"]);
+    const tampered = { ...wheel, sha256: "0".repeat(64) };
+    await expect(fetchWheel(tampered, "https://cdn.example/", new Map(), fetcher)).rejects.toThrow(/SHA-256/);
+  });
+});

@@ -30,4 +30,9 @@ for (const wheel of wheelsFor(lock, packageNames)) {
   const bytes = await fetchWheel(wheel, `https://cdn.jsdelivr.net/pyodide/v${version}/full/`, onDisk);
   writeFileSync(join(target, wheel.file_name), bytes);
 }
-console.log(`Pyodide ${version} and ${packageNames.join(", ")} copied to public/pyodide/${version}`);
+// Wheels Pyodide does not distribute (FLAML), each pinned to a URL and a SHA-256.
+const extra = JSON.parse(readFileSync(join(web, "scripts/pyodide-extra-wheels.json"), "utf8"));
+for (const wheel of extra) {
+  writeFileSync(join(target, wheel.file_name), await fetchWheel(wheel, "", onDisk));
+}
+console.log(`Pyodide ${version} with ${[...packageNames, ...extra.map((w) => w.import)].join(", ")} in public/pyodide/${version}`);
