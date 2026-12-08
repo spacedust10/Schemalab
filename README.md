@@ -128,7 +128,7 @@ uv run pytest
 cd apps/web && npm ci && npm run dev
 ```
 
-Every change is made test-first. CI runs ruff, strict mypy, pytest, `npm audit`, ESLint with zero warnings allowed, a type check, a production build, and a smoke test of the full Compose stack. Dependabot watches every lockfile, and CI actions are pinned to commit SHAs.
+Every change is made test-first. CI runs ruff, strict mypy, pytest, `npm audit`, ESLint with zero warnings allowed, a type check, a production build, and a smoke test of the full Compose stack. CI actions are pinned to commit SHAs, and `npm audit` and the lockfiles are checked on every run.
 
 ## Project layout
 
